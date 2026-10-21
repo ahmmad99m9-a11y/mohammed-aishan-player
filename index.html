@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>مشغل خاص محمد عيشان</title>
+    <style>
+        :root {
+            --bg: #090d16;
+            --surface: #151c2c;
+            --primary: #3b82f6;
+            --accent: #06b6d4;
+            --text: #f1f5f9;
+            --muted: #64748b;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
+        body { background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+        /* الهيدر العلوي */
+        header {
+            background: var(--surface); padding: 14px 16px;
+            display: flex; justify-content: space-between; align-items: center;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.4); z-index: 10;
+            border-bottom: 1px solid #1e293b;
+        }
+        header h1 { font-size: 16px; color: var(--accent); font-weight: 800; }
+        .add-btn {
+            background: linear-gradient(135deg, var(--primary), var(--accent));
+            color: #fff; padding: 8px 14px; border-radius: 20px;
+            font-size: 13px; font-weight: bold; cursor: pointer; border: none;
+            box-shadow: 0 2px 8px rgba(6, 182, 212, 0.3);
+        }
+        .add-btn:active { transform: scale(0.96); }
+        input[type="file"] { display: none; }
+
+        /* محتوى التبويبات */
+        main { flex: 1; overflow-y: auto; padding: 15px; padding-bottom: 85px; }
+        .tab-view { display: none; animation: fadeIn 0.25s ease; }
+        .tab-view.active { display: block; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+
+        /* مشغل الفيديو */
+        .video-box {
+            width: 100%; background: #000; border-radius: 14px;
+            overflow: hidden; margin-bottom: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+            border: 1px solid #1e293b;
+        }
+        video { width: 100%; max-height: 260px; display: block; }
+        .now-playing-bar {
+            font-size: 13px; color: var(--accent); margin-bottom: 12px;
+            padding: 8px 12px; background: var(--surface); border-radius: 10px;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+
+        /* أزرار التحكم السريع */
+        .quick-controls {
+            display: flex; gap: 8px; margin-bottom: 14px;
+        }
+        .ctrl-btn {
+            flex: 1; padding: 10px; border: none; border-radius: 10px;
+            background: var(--surface); color: var(--text); font-weight: bold;
+            font-size: 13px; cursor: pointer; border: 1px solid #1e293b;
+        }
+        .ctrl-btn:active { background: #1e293b; }
+
+        /* مشغل الموسيقى */
+        .music-card {
+            background: linear-gradient(145deg, #1e293b, #0f172a);
+            border-radius: 18px; padding: 20px; text-align: center;
+            margin-bottom: 15px; border: 1px solid #334155;
+            box-shadow: 0 6px 20px rgba(0,0,0,0.35);
+        }
+        .disc {
+            width: 115px; height: 115px; border-radius: 50%;
+            background: radial-gradient(circle, var(--accent) 14%, #0f172a 17%, #1e293b 62%);
+            margin: 0 auto 12px; display: flex; align-items: center; justify-content: center;
+            font-size: 38px; border: 3px solid var(--primary);
+            animation: spin 6s linear infinite; animation-play-state: paused;
+            box-shadow: 0 0 15px rgba(59, 130, 246, 0.4);
+        }
+        .disc.playing { animation-play-state: running; }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+        .track-title { font-size: 15px; font-weight: bold; margin-bottom: 12px; color: #fff; word-break: break-all; }
+        audio { width: 100%; margin-top: 8px; }
+
+        /* القوائم */
+        .media-list { list-style: none; }
+        .media-item {
+            background: var(--surface); padding: 12px 14px; border-radius: 12px;
+            margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;
+            cursor: pointer; border: 1px solid transparent; transition: 0.2s;
+        }
+        .media-item.active { border-color: var(--accent); background: #1e293b; color: var(--accent); }
+        .media-item span { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 90%; }
+
+        /* شبكة معرض الصور */
+        .photo-grid {
+            display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+        }
+        .photo-grid img {
+            width: 100%; aspect-ratio: 1/1; object-fit: cover;
+            border-radius: 10px; cursor: pointer; border: 1px solid #334155;
+            transition: transform 0.2s;
+        }
+        .photo-grid img:active { transform: scale(0.95); }
+
+        /* عارض الصور بملء الشاشة */
+        .lightbox {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.94);
+            display: none; align-items: center; justify-content: center;
+            z-index: 100; flex-direction: column; padding: 15px;
+        }
+        .lightbox.open { display: flex; }
+        .lightbox img { max-width: 100%; max-height: 78vh; border-radius: 10px; object-fit: contain; }
+        .lightbox-controls { display: flex; gap: 12px; margin-top: 18px; }
+        .lightbox-btn {
+            padding: 10px 22px; background: var(--surface); color: #fff;
+            border: 1px solid #334155; border-radius: 20px; font-weight: bold; cursor: pointer;
+        }
+        .close-lightbox { background: #ef4444; border: none; }
+
+        /* شريط التنقل السفلي للتطبيق */
+        nav {
+            position: fixed; bottom: 0; width: 100%; background: var(--surface);
+            display: flex; justify-content: space-around; padding: 10px 0;
+            border-top: 1px solid #1e293b; z-index: 20;
+            box-shadow: 0 -2px 10px rgba(0,0,0,0.3);
+        }
+        .nav-item {
+            background: none; border: none; color: var(--muted);
+            font-size: 13px; display: flex; flex-direction: column;
+            align-items: center; gap: 4px; cursor: pointer; flex: 1;
+        }
+        .nav-item.active { color: var(--accent); font-weight: bold; }
+        .nav-icon { font-size: 20px; }
+        .empty-msg { text-align: center; color: var(--muted); margin-top: 30px; font-size: 14px; line-height: 1.6; }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>🎬 مشغل خاص محمد عيشان</h1>
+    <label class="add-btn" for="mediaPicker">➕ إضافة ملفات</label>
+    <input type="file" id="mediaPicker" accept="video/*,audio/*,image/*" multiple>
+</header>
+
+<main>
+    <!-- قسم الفيديوهات -->
+    <section id="videosTab" class="tab-view active">
+        <div class="video-box">
+            <video id="mainVideo" controls playsinline></video>
+        </div>
+        <div id="currentVideoName" class="now-playing-bar">اختر فيديو من القائمة أو أضف ملفاتك</div>
+        <div class="quick-controls">
+            <button class="ctrl-btn" onclick="prevVideo()">⏮️ الفيديو السابق</button>
+            <button class="ctrl-btn" onclick="nextVideo()">⏭️ الفيديو التالي</button>
+        </div>
+        <ul id="videoList" class="media-list">
+            <div class="empty-msg">لا توجد فيديوهات مضافة حالياً.<br>اضغط على <b>"➕ إضافة ملفات"</b> في الأعلى لاختيار الفيديوهات والصوتيات والصور من هاتفك.</div>
+        </ul>
+    </section>
+
+    <!-- قسم الموسيقى -->
+    <section id="musicTab" class="tab-view">
+        <div class="music-card">
+            <div id="musicDisc" class="disc">🎵</div>
+            <div id="currentTrackName" class="track-title">اختر مقطعاً صوتياً لتشغيله</div>
+            <audio id="mainAudio" controls></audio>
+            <div class="quick-controls" style="margin-top:12px; margin-bottom:0;">
+                <button class="ctrl-btn" onclick="prevAudio()">⏮️ السابق</button>
+                <button class="ctrl-btn" onclick="nextAudio()">⏭️ التالي</button>
+            </div>
+        </div>
+        <ul id="audioList" class="media-list">
+            <div class="empty-msg">لا توجد مقاطع صوتية مضافة بعد</div>
+        </ul>
+    </section>
+
+    <!-- قسم الصور -->
+    <section id="photosTab" class="tab-view">
+        <div id="photoGrid" class="photo-grid"></div>
+        <div id="emptyPhotos" class="empty-msg">لا توجد صور مضافة بعد</div>
+    </section>
+</main>
+
+<!-- نافذة تكبير الصور والتنقل بينها -->
+<div id="lightbox" class="lightbox">
+    <img id="lightboxImg" src="" alt="">
+    <div class="lightbox-controls">
+        <button class="lightbox-btn" onclick="prevPhoto()">◀ السابقة</button>
+        <button class="lightbox-btn close-lightbox" onclick="closePhoto()">إغلاق ✖</button>
+        <button class="lightbox-btn" onclick="nextPhoto()">التالية ▶</button>
+    </div>
+</div>
+
+<!-- شريط التنقل السفلي -->
+<nav>
+    <button class="nav-item active" onclick="switchTab('videosTab', this)">
+        <span class="nav-icon">🎬</span><span>الفيديو (<b id="vCount">0</b>)</span>
+    </button>
+    <button class="nav-item" onclick="switchTab('musicTab', this)">
+        <span class="nav-icon">🎧</span><span>الموسيقى (<b id="aCount">0</b>)</span>
+    </button>
+    <button class="nav-item" onclick="switchTab('photosTab', this)">
+        <span class="nav-icon">🖼️</span><span>الصور (<b id="pCount">0</b>)</span>
+    </button>
+</nav>
+
+<script>
+    const mediaPicker = document.getElementById('mediaPicker');
+    const mainVideo = document.getElementById('mainVideo');
+    const mainAudio = document.getElementById('mainAudio');
+    const musicDisc = document.getElementById('musicDisc');
+    const currentTrackName = document.getElementById('currentTrackName');
+    const currentVideoName = document.getElementById('currentVideoName');
+
+    let videos = [];
+    let audios = [];
+    let photos = [];
+    let curVideoIdx = -1;
+    let curAudioIdx = -1;
+    let curPhotoIdx = -1;
+
+    // التنقل بين الأقسام الثلاثة
+    function switchTab(tabId, btn) {
+        document.querySelectorAll('.tab-view').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
+        document.getElementById(tabId).classList.add('active');
+        btn.classList.add('active');
+    }
+
+    // فرز الملفات المضافة تلقائياً
+    mediaPicker.addEventListener('change', (e) => {
+        const files = Array.from(e.target.files);
+        let firstVideoAdded = videos.length === 0;
+        let firstAudioAdded = audios.length === 0;
+
+        files.forEach(file => {
+            const url = URL.createObjectURL(file);
+            if (file.type.startsWith('video')) {
+                videos.push({ name: file.name, url });
+            } else if (file.type.startsWith('audio')) {
+                audios.push({ name: file.name, url });
+            } else if (file.type.startsWith('image')) {
+                photos.push({ name: file.name, url });
+            }
+        });
+        renderAll();
+
+        if (firstVideoAdded && videos.length > 0) {
+            playVideo(0);
+        } else if (firstAudioAdded && audios.length > 0 && videos.length === 0) {
+            playAudio(0);
+        }
+    });
+
+    function renderAll() {
+        document.getElementById('vCount').innerText = videos.length;
+        document.getElementById('aCount').innerText = audios.length;
+        document.getElementById('pCount').innerText = photos.length;
+
+        // تحديث قائمة الفيديو
+        const vList = document.getElementById('videoList');
+        if (videos.length > 0) {
+            vList.innerHTML = '';
+            videos.forEach((v, i) => {
+                const li = document.createElement('li');
+                li.className = 'media-item' + (i === curVideoIdx ? ' active' : '');
+                li.innerHTML = `<span>🎬 ${v.name}</span>`;
+                li.onclick = () => playVideo(i);
+                vList.appendChild(li);
+            });
+        }
+
+        // تحديث قائمة الموسيقى
+        const aList = document.getElementById('audioList');
+        if (audios.length > 0) {
+            aList.innerHTML = '';
+            audios.forEach((a, i) => {
+                const li = document.createElement('li');
+                li.className = 'media-item' + (i === curAudioIdx ? ' active' : '');
+                li.innerHTML = `<span>🎵 ${a.name}</span>`;
+                li.onclick = () => playAudio(i);
+                aList.appendChild(li);
+            });
+        }
+
+        // تحديث معرض الصور
+        const pGrid = document.getElementById('photoGrid');
+        if (photos.length > 0) {
+            document.getElementById('emptyPhotos').style.display = 'none';
+            pGrid.innerHTML = '';
+            photos.forEach((p, i) => {
+                const img = document.createElement('img');
+                img.src = p.url;
+                img.onclick = () => openPhoto(i);
+                pGrid.appendChild(img);
+            });
+        }
+    }
+
+    function playVideo(idx) {
+        if (idx < 0 || idx >= videos.length) return;
+        curVideoIdx = idx;
+        mainAudio.pause();
+        mainVideo.src = videos[idx].url;
+        currentVideoName.innerText = "▶️ يعمل الآن: " + videos[idx].name;
+        mainVideo.play();
+        renderAll();
+    }
+
+    function nextVideo() {
+        if (videos.length === 0) return;
+        playVideo((curVideoIdx + 1) % videos.length);
+    }
+
+    function prevVideo() {
+        if (videos.length === 0) return;
+        playVideo((curVideoIdx - 1 + videos.length) % videos.length);
+    }
+
+    function playAudio(idx) {
+        if (idx < 0 || idx >= audios.length) return;
+        curAudioIdx = idx;
+        mainVideo.pause();
+        mainAudio.src = audios[idx].url;
+        currentTrackName.innerText = audios[idx].name;
+        mainAudio.play();
+        renderAll();
+    }
+
+    function nextAudio() {
+        if (audios.length === 0) return;
+        playAudio((curAudioIdx + 1) % audios.length);
+    }
+
+    function prevAudio() {
+        if (audios.length === 0) return;
+        playAudio((curAudioIdx - 1 + audios.length) % audios.length);
+    }
+
+    // التشغيل التلقائي للمقطع التالي عند الانتهاء
+    mainVideo.onended = () => nextVideo();
+    mainAudio.onended = () => nextAudio();
+
+    // تحريك أسطوانة الموسيقى
+    mainAudio.onplay = () => musicDisc.classList.add('playing');
+    mainAudio.onpause = () => musicDisc.classList.remove('playing');
+    mainAudio.onended = () => musicDisc.classList.remove('playing');
+
+    // استعراض الصور والتنقل بينها
+    function openPhoto(idx) {
+        curPhotoIdx = idx;
+        document.getElementById('lightboxImg').src = photos[idx].url;
+        document.getElementById('lightbox').classList.add('open');
+    }
+    function nextPhoto() {
+        if (photos.length === 0) return;
+        openPhoto((curPhotoIdx + 1) % photos.length);
+    }
+    function prevPhoto() {
+        if (photos.length === 0) return;
+        openPhoto((curPhotoIdx - 1 + photos.length) % photos.length);
+    }
+    function closePhoto() {
+        document.getElementById('lightbox').classList.remove('open');
+    }
+</script>
+
+</body>
+</html>
