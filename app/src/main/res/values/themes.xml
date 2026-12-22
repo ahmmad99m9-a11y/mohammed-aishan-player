@@ -1,0 +1,6 @@
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/royal_night</item>
+    </style>
+    <color name="royal_night">#0A0E24</color>
+</resources>
