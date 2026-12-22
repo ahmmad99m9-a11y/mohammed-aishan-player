@@ -15,9 +15,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -140,10 +142,10 @@ private fun App() {
 }
 
 @Composable
-private fun rememberMedia(video: Boolean): List<Media> {
+private fun rememberMedia(video: Boolean, refreshSignal: Int): List<Media> {
     val context = LocalContext.current
     var list by remember(video) { mutableStateOf(emptyList<Media>()) }
-    LaunchedEffect(video) {
+    LaunchedEffect(video, refreshSignal) {
         list = withContext(Dispatchers.IO) { loadMedia(context, video) }
     }
     return list
@@ -152,67 +154,296 @@ private fun rememberMedia(video: Boolean): List<Media> {
 @Composable
 private fun VideoScreen(modifier: Modifier) {
     val context = LocalContext.current
-    val all = rememberMedia(video = true)
-    var folder by remember { mutableStateOf<String?>(null) }
-    var query by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
-    BackHandler(folder != null) { folder = null }
-
-    fun play(list: List<Media>, uri: Uri) {
+    MediaLibraryScreen(modifier, isVideo = true) { list, index ->
         VideoQueue.items = list
-        context.startActivity(Intent(context, PlayerActivity::class.java).setData(uri))
-    }
-
-    Column(modifier.fillMaxSize()) {
-        OutlinedTextField(
-            query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            label = { Text("بحث") }, singleLine = true
+        context.startActivity(
+            Intent(context, PlayerActivity::class.java).setData(list[index].uri)
         )
-        Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                url, { url = it }, Modifier.weight(1f),
-                label = { Text("رابط بث مباشر") }, singleLine = true
-            )
-            TextButton(
-                enabled = url.startsWith("http"),
-                onClick = { play(emptyList(), Uri.parse(url.trim())) }
-            ) { Text("تشغيل") }
-        }
-        val shown = all.filter {
-            (folder == null || it.folder == folder) && it.title.contains(query, ignoreCase = true)
-        }
-        LazyColumn {
-            if (folder == null && query.isEmpty()) {
-                items(all.groupBy { it.folder }.toList(), key = { it.first }) { (name, videos) ->
-                    ListItem(
-                        headlineContent = { Text("📁 $name") },
-                        supportingContent = { Text("${videos.size} فيديو") },
-                        modifier = Modifier.clickable { folder = name }
-                    )
-                }
-            } else {
-                items(shown, key = { it.uri.toString() }) { item ->
-                    ListItem(
-                        headlineContent = { Text(item.title) },
-                        supportingContent = { Text(formatTime(item.durationMs)) },
-                        modifier = Modifier.clickable { play(shown, item.uri) }
-                    )
-                }
-            }
-        }
     }
 }
 
 @Composable
 private fun MusicScreen(modifier: Modifier, onPlay: (List<Media>, Int) -> Unit) {
-    val songs = rememberMedia(video = false)
-    LazyColumn(modifier.fillMaxSize()) {
-        items(songs.size) { i ->
-            ListItem(
-                headlineContent = { Text(songs[i].title) },
-                supportingContent = { Text("${songs[i].folder} • ${formatTime(songs[i].durationMs)}") },
-                modifier = Modifier.clickable { onPlay(songs, i) }
+    MediaLibraryScreen(modifier, isVideo = false, onPlay = onPlay)
+}
+
+@Composable
+private fun MediaLibraryScreen(
+    modifier: Modifier,
+    isVideo: Boolean,
+    onPlay: (List<Media>, Int) -> Unit
+) {
+    val context = LocalContext.current
+    var refreshSignal by remember(isVideo) { mutableIntStateOf(0) }
+    val all = rememberMedia(video = isVideo, refreshSignal = refreshSignal)
+    var query by remember { mutableStateOf("") }
+    var section by remember { mutableStateOf("library") }
+    var folder by remember { mutableStateOf<String?>(null) }
+    var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
+    var playlists by remember(isVideo) { mutableStateOf(PlaylistStore.load(context, isVideo)) }
+    var pendingMedia by remember { mutableStateOf<Media?>(null) }
+    var showPlaylistDialog by remember { mutableStateOf(false) }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var playlistName by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf<String?>(null) }
+    var streamUrl by remember { mutableStateOf("") }
+
+    BackHandler(folder != null || selectedPlaylistId != null) {
+        if (selectedPlaylistId != null) selectedPlaylistId = null else folder = null
+    }
+
+    val filtered = all.filter { media ->
+        (folder == null || media.folder == folder) &&
+            (media.title.contains(query.trim(), ignoreCase = true) ||
+                media.folder.contains(query.trim(), ignoreCase = true))
+    }
+    val mediaByUri = all.associateBy { it.uri.toString() }
+    val selectedPlaylist = playlists.find { it.id == selectedPlaylistId }
+    val playlistMedia = selectedPlaylist?.mediaUris.orEmpty().mapNotNull { uri ->
+        mediaByUri[uri]
+    }.filter { it.title.contains(query.trim(), ignoreCase = true) }
+
+    fun createPlaylist(addMedia: Media? = null) {
+        val created = PlaylistStore.create(context, isVideo, playlistName)
+        if (created == null) {
+            message = if (playlistName.isBlank()) "أدخل اسمًا للقائمة."
+            else "توجد قائمة بهذا الاسم بالفعل."
+            return
+        }
+        playlists = PlaylistStore.load(context, isVideo)
+        if (addMedia != null) {
+            playlists = PlaylistStore.add(context, created.id, addMedia, isVideo)
+        }
+        playlistName = ""
+        showCreateDialog = false
+        showPlaylistDialog = false
+        pendingMedia = null
+    }
+
+    Column(modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            label = { Text("بحث في ${if (isVideo) "الفيديوهات" else "الموسيقى"}") },
+            singleLine = true
+        )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+            FilterChip(
+                selected = section == "library",
+                onClick = { section = "library"; folder = null; selectedPlaylistId = null },
+                label = { Text("الملفات (${all.size})") }
+            )
+            Spacer(Modifier.width(8.dp))
+            FilterChip(
+                selected = section == "folders",
+                onClick = { section = "folders"; folder = null; selectedPlaylistId = null },
+                label = { Text("المجلدات") }
+            )
+            Spacer(Modifier.width(8.dp))
+            FilterChip(
+                selected = section == "playlists",
+                onClick = { section = "playlists"; folder = null; selectedPlaylistId = null },
+                label = { Text("قوائم التشغيل (${playlists.size})") }
             )
         }
+        TextButton(
+            onClick = { refreshSignal++ },
+            modifier = Modifier.align(Alignment.End).padding(horizontal = 8.dp)
+        ) { Text("تحديث المكتبة") }
+        if (isVideo) {
+            Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = streamUrl,
+                    onValueChange = { streamUrl = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("رابط بث مباشر") },
+                    singleLine = true
+                )
+                TextButton(
+                    enabled = streamUrl.trim().startsWith("http"),
+                    onClick = { onPlay(listOf(Media(Uri.parse(streamUrl.trim()), streamUrl.trim(), "", 0)), 0) }
+                ) { Text("تشغيل") }
+            }
+        }
+        if (section == "playlists" && selectedPlaylistId == null) {
+            TextButton(
+                onClick = { playlistName = ""; showCreateDialog = true },
+                modifier = Modifier.align(Alignment.End).padding(horizontal = 8.dp)
+            ) { Text("+ قائمة تشغيل") }
+        }
+        LazyColumn(Modifier.weight(1f)) {
+            when {
+                section == "folders" && folder == null && query.isBlank() -> {
+                    val folders = all.groupBy { it.folder }.toList()
+                    if (folders.isEmpty()) {
+                        item { Text("لا توجد ملفات وسائط.", Modifier.padding(24.dp)) }
+                    } else {
+                        items(folders, key = { it.first }) { (name, media) ->
+                            ListItem(
+                                headlineContent = { Text("📁 $name") },
+                                supportingContent = {
+                                    Text("${media.size} ${if (isVideo) "فيديو" else "مقطع صوتي"}")
+                                },
+                                modifier = Modifier.clickable { folder = name }
+                            )
+                        }
+                    }
+                }
+                section == "playlists" && selectedPlaylistId == null -> {
+                    if (playlists.isEmpty()) {
+                        item { Text("أنشئ قائمة تشغيل لإضافة ملفاتك إليها.", Modifier.padding(24.dp)) }
+                    }
+                    items(playlists, key = { it.id }) { playlist ->
+                        ListItem(
+                            headlineContent = { Text("♫ ${playlist.name}") },
+                            supportingContent = {
+                                val availableCount = playlist.mediaUris.count { it in mediaByUri }
+                                Text("$availableCount عنصر")
+                            },
+                            modifier = Modifier.clickable { selectedPlaylistId = playlist.id },
+                            trailingContent = {
+                                if (playlist.mediaUris.any { it in mediaByUri }) {
+                                    TextButton(
+                                        onClick = {
+                                            val items = playlist.mediaUris.mapNotNull(mediaByUri::get)
+                                            if (items.isNotEmpty()) onPlay(items, 0)
+                                        }
+                                    ) { Text("تشغيل") }
+                                }
+                            }
+                        )
+                    }
+                }
+                else -> {
+                    val shown = if (section == "playlists") playlistMedia else filtered
+                    if (selectedPlaylistId != null) {
+                        item {
+                            TextButton(
+                                onClick = { selectedPlaylistId = null },
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            ) { Text("‹ قوائم التشغيل") }
+                        }
+                    } else if (folder != null) {
+                        item {
+                            TextButton(
+                                onClick = { folder = null },
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            ) { Text("‹ المجلدات") }
+                        }
+                    }
+                    if (shown.isEmpty()) {
+                        item {
+                            Text(
+                                when {
+                                    section == "playlists" && selectedPlaylistId == null ->
+                                        "لا توجد قوائم تشغيل بعد."
+                                    selectedPlaylistId != null -> "لا توجد ملفات متاحة في هذه القائمة."
+                                    query.isNotBlank() -> "لا توجد نتائج مطابقة."
+                                    else -> "لا توجد ملفات وسائط."
+                                },
+                                Modifier.fillMaxWidth().padding(24.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    items(shown, key = { it.uri.toString() }) { media ->
+                        ListItem(
+                            headlineContent = { Text(media.title, maxLines = 1) },
+                            supportingContent = {
+                                Text("${media.folder} • ${formatTime(media.durationMs)}")
+                            },
+                            modifier = Modifier.clickable {
+                                onPlay(shown, shown.indexOf(media))
+                            },
+                            trailingContent = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (selectedPlaylistId != null) {
+                                        TextButton(
+                                            onClick = {
+                                                selectedPlaylistId?.let { playlistId ->
+                                                    playlists = PlaylistStore.remove(
+                                                        context, playlistId, media.uri.toString()
+                                                    ).filter { it.isVideo == isVideo }
+                                                }
+                                            }
+                                        ) { Text("إزالة") }
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            pendingMedia = media
+                                            showPlaylistDialog = true
+                                        }
+                                    ) { Text(if (selectedPlaylistId != null) "إضافة" else "+ قائمة") }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showPlaylistDialog) {
+        AlertDialog(
+            onDismissRequest = { showPlaylistDialog = false; pendingMedia = null },
+            title = { Text("إضافة إلى قائمة تشغيل") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    playlists.forEach { playlist ->
+                        TextButton(
+                            onClick = {
+                                pendingMedia?.let {
+                                    playlists = PlaylistStore.add(context, playlist.id, it, isVideo)
+                                }
+                                showPlaylistDialog = false
+                                pendingMedia = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(playlist.name) }
+                    }
+                    OutlinedTextField(
+                        value = playlistName,
+                        onValueChange = { playlistName = it },
+                        label = { Text("اسم قائمة جديدة") },
+                        singleLine = true
+                    )
+                    TextButton(onClick = { createPlaylist(pendingMedia) }) {
+                        Text("إنشاء وإضافة")
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showPlaylistDialog = false }) { Text("إلغاء") } }
+        )
+    }
+
+    if (showCreateDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            title = { Text("قائمة تشغيل جديدة") },
+            text = {
+                OutlinedTextField(
+                    value = playlistName,
+                    onValueChange = { playlistName = it },
+                    label = { Text("اسم القائمة") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { createPlaylist() }) { Text("إنشاء") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateDialog = false }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    message?.let { text ->
+        AlertDialog(
+            onDismissRequest = { message = null },
+            text = { Text(text) },
+            confirmButton = { TextButton(onClick = { message = null }) { Text("حسنًا") } }
+        )
     }
 }
